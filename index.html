@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plan de Rutas — Mapa y Geocercas</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/@turf/turf@6.5.0/turf.min.js"></script>
+<style>
+  :root {
+    --tinta: #10151d;          /* fondo sidebar */
+    --tinta-2: #1a212c;        /* superficies elevadas */
+    --tinta-3: #242e3c;        /* bordes / hover */
+    --texto: #e8edf4;
+    --texto-sec: #8b96a5;
+    --senal: #ffc724;          /* amarillo señal — acento */
+    --ida: #2e6fe8;
+    --vuelta: #e8590c;
+    --geo: #12a150;
+    --radio-ui: 10px;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: 'Barlow', system-ui, sans-serif;
+    display: flex; overflow: hidden;
+    background: var(--tinta); color: var(--texto);
+  }
+
+  /* ---------- Sidebar ---------- */
+  #sidebar {
+    width: 372px; min-width: 372px;
+    display: flex; flex-direction: column;
+    background: var(--tinta);
+    border-right: 1px solid var(--tinta-3);
+    z-index: 1001;
+  }
+  #sidebar header {
+    padding: 18px 18px 14px;
+    border-bottom: 1px solid var(--tinta-3);
+    background: linear-gradient(180deg, var(--tinta-2), var(--tinta));
+  }
+  .marca { display: flex; align-items: center; gap: 12px; }
+  .marca-logo {
+    width: 40px; height: 40px; border-radius: 9px;
+    background: var(--senal); color: #10151d;
+    font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 20px;
+    display: grid; place-items: center; letter-spacing: .5px;
+    flex-shrink: 0;
+  }
+  #sidebar h1 {
+    font-family: 'Barlow Condensed', sans-serif;
+    font-size: 24px; font-weight: 700; letter-spacing: .8px;
+    text-transform: uppercase; line-height: 1;
+  }
+  #sidebar h1 small {
+    font-family: 'Barlow', sans-serif;
+    display: block; margin-top: 4px;
+    font-size: 12px; font-weight: 400; letter-spacing: 0;
+    text-transform: none; color: var(--texto-sec);
+  }
+
+  #buscador-wrap { position: relative; margin: 12px 14px 8px; }
+  #buscador-wrap svg {
+    position: absolute; left: 11px; top: 50%; transform: translateY(-50%);
+    width: 15px; height: 15px; stroke: var(--texto-sec); pointer-events: none;
+  }
+  #buscador {
+    width: 100%; padding: 9px 12px 9px 34px;
+    background: var(--tinta-2); color: var(--texto);
+    border: 1px solid var(--tinta-3); border-radius: var(--radio-ui);
+    font: 500 14px 'Barlow', sans-serif;
+  }
+  #buscador::placeholder { color: var(--texto-sec); }
+  #buscador:focus { outline: 2px solid var(--senal); outline-offset: -1px; border-color: transparent; }
+
+  #lista { flex: 1; overflow-y: auto; padding: 2px 8px 10px; scrollbar-width: thin; scrollbar-color: var(--tinta-3) transparent; }
+  #lista::-webkit-scrollbar { width: 8px; }
+  #lista::-webkit-scrollbar-thumb { background: var(--tinta-3); border-radius: 4px; }
+
+  .ruta-item {
+    padding: 7px 8px; margin: 1px 2px;
+    border-radius: var(--radio-ui); cursor: pointer;
+    display: flex; align-items: center; gap: 10px;
+    border: 1px solid transparent;
+    transition: background .12s;
+  }
+  .ruta-item:hover { background: var(--tinta-2); }
+  .ruta-item.activa { background: var(--tinta-2); border-color: var(--senal); }
+  .ruta-item:focus-visible { outline: 2px solid var(--senal); outline-offset: -1px; }
+
+  /* placa de ruta — como letrero de bus */
+  .placa {
+    font-family: 'Barlow Condensed', sans-serif;
+    font-weight: 700; font-size: 16px; letter-spacing: .8px;
+    min-width: 64px; padding: 3px 8px; text-align: center;
+    background: var(--tinta-3); color: var(--texto);
+    border-radius: 6px; border-bottom: 2px solid #000;
+    flex-shrink: 0;
+  }
+  .ruta-item.activa .placa { background: var(--senal); color: #10151d; border-bottom-color: #b8860b; }
+
+  .ruta-op { font-size: 12px; color: var(--texto-sec); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge {
+    font-size: 10px; font-weight: 600; letter-spacing: .3px;
+    padding: 2px 7px; border-radius: 99px; flex-shrink: 0;
+  }
+  .badge.iv   { background: rgba(18,161,80,.18);  color: #4ade80; }
+  .badge.solo { background: rgba(232,89,12,.18);  color: #fb923c; }
+  .badge.wr   { background: rgba(139,92,246,.18); color: #b8a3f7; }
+
+  /* ---------- Panel de detalle ---------- */
+  #panel {
+    display: none; max-height: 48vh; overflow-y: auto;
+    border-top: 2px solid var(--senal);
+    background: var(--tinta-2); padding: 14px 18px 16px;
+    scrollbar-width: thin; scrollbar-color: var(--tinta-3) transparent;
+  }
+  #panel h2 {
+    font-family: 'Barlow Condensed', sans-serif;
+    font-size: 22px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase;
+  }
+  #panel .sub { font-size: 12px; color: var(--texto-sec); margin: 2px 0 10px; }
+
+  .leyenda { display: flex; gap: 16px; font-size: 12px; color: var(--texto-sec); margin-bottom: 12px; }
+  .leyenda span { display: flex; align-items: center; gap: 6px; }
+  .leyenda i { width: 16px; height: 4px; border-radius: 2px; }
+  .leyenda .ida i { background: var(--ida); }
+  .leyenda .vuelta i { background: var(--vuelta); }
+  .leyenda .geo i { background: var(--geo); height: 11px; opacity: .55; border-radius: 3px; }
+
+  .control { margin: 10px 0; }
+  .control label { font-size: 12.5px; color: var(--texto-sec); display: flex; justify-content: space-between; margin-bottom: 3px; }
+  .control label b { color: var(--texto); font-weight: 600; }
+  .control input[type=range] { width: 100%; accent-color: var(--senal); }
+
+  #stats {
+    font-size: 12.5px; line-height: 1.65;
+    background: var(--tinta); border: 1px solid var(--tinta-3);
+    border-radius: var(--radio-ui); padding: 10px 12px; margin: 10px 0;
+    color: var(--texto-sec);
+  }
+  #stats b { color: var(--texto); }
+
+  .chk { font-size: 12.5px; color: var(--texto-sec); display: flex; align-items: center; gap: 7px; margin: 8px 0 2px; cursor: pointer; }
+  .chk input { accent-color: var(--senal); }
+
+  .botones { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+  .botones button {
+    flex: 1; min-width: 92px; padding: 8px 10px;
+    font: 600 12.5px 'Barlow', sans-serif;
+    border: 1px solid var(--tinta-3); border-radius: var(--radio-ui);
+    background: var(--tinta); color: var(--texto); cursor: pointer;
+    transition: background .12s;
+  }
+  .botones button:hover { background: var(--tinta-3); }
+  .botones button:focus-visible { outline: 2px solid var(--senal); outline-offset: 1px; }
+  .botones button.primario { background: var(--senal); border-color: var(--senal); color: #10151d; }
+  .botones button.primario:hover { background: #ffd45c; }
+
+  .nota { font-size: 11px; color: var(--texto-sec); margin-top: 10px; line-height: 1.5; }
+
+  /* ---------- Mapa ---------- */
+  #map { flex: 1; background: #e9ecef; }
+  .stop-tip { font: 500 11px 'Barlow', sans-serif; }
+
+  #aviso-copia {
+    position: fixed; bottom: 16px; right: 16px; z-index: 2000;
+    background: var(--senal); color: #10151d;
+    padding: 9px 16px; border-radius: var(--radio-ui);
+    font: 600 13px 'Barlow', sans-serif;
+    display: none; box-shadow: 0 4px 16px rgba(0,0,0,.35);
+  }
+
+  /* ---------- Móvil ---------- */
+  @media (max-width: 720px) {
+    body { flex-direction: column; }
+    #map { order: 1; height: 48vh; flex: none; }
+    #sidebar { order: 2; width: 100%; min-width: 0; flex: 1; border-right: 0; border-top: 1px solid var(--tinta-3); }
+    #panel { max-height: 60vh; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<div id="sidebar">
+  <header>
+    <div class="marca">
+      <div class="marca-logo">PR</div>
+      <h1>Plan de Rutas <small id="resumen">Cargando rutas…</small></h1>
+    </div>
+  </header>
+  <div id="buscador-wrap">
+    <svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="buscador" placeholder="Buscar ruta u operador…" autocomplete="off">
+  </div>
+  <div id="lista"></div>
+  <div id="panel">
+    <h2 id="p-titulo"></h2>
+    <div class="sub" id="p-operador"></div>
+    <div class="leyenda">
+      <span class="ida"><i></i>Ida</span>
+      <span class="vuelta"><i></i>Vuelta</span>
+      <span class="geo"><i></i>Geocerca</span>
+    </div>
+    <div class="control">
+      <label>Radio de la geocerca <b id="v-radio">300 m</b></label>
+      <input type="range" id="radio" min="100" max="1000" step="50" value="300">
+    </div>
+    <div class="control">
+      <label>Simplificación (menos vértices) <b id="v-simp">media</b></label>
+      <input type="range" id="simp" min="0" max="4" step="1" value="2">
+    </div>
+    <div id="stats"></div>
+    <label class="chk"><input type="checkbox" id="chk-stops" checked> Mostrar paraderos</label>
+    <div class="botones">
+      <button class="primario" id="btn-geojson">⬇ GeoJSON</button>
+      <button id="btn-kml">⬇ KML</button>
+      <button id="btn-wkt">Copiar WKT</button>
+    </div>
+    <div class="nota">La geocerca se construye sobre la secuencia de paraderos (no la geometría vial exacta). Si en curvas queda descubierta parte de la vía, aumenta el radio.</div>
+  </div>
+</div>
+<div id="map"></div>
+<div id="aviso-copia">WKT copiado al portapapeles ✓</div>
+
+<script>
+const COLORES = { '0': '#2e6fe8', '1': '#e8590c' };
+const SIMPLIFICACIONES = [0, 0.00005, 0.0001, 0.0002, 0.0004]; // grados de tolerancia
+const NOMBRES_SIMP = ['ninguna', 'baja', 'media', 'alta', 'máxima'];
+
+let DATA = null;
+let seleccionada = null;      // objeto ruta
+let geocercaActual = null;    // Feature GeoJSON del polígono
+let capaRuta = L.layerGroup();
+let capaStops = L.layerGroup();
+let capaGeo = L.layerGroup();
+
+const map = L.map('map', { preferCanvas: true }).setView([-12.05, -77.04], 11);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+  maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+}).addTo(map);
+capaGeo.addTo(map); capaRuta.addTo(map); capaStops.addTo(map);
+
+fetch('rutas.json').then(r => r.json()).then(d => {
+  DATA = d;
+  const ambos = d.rutas.filter(r => r.sentidos['0'] && r.sentidos['1']).length;
+  const circ = d.rutas.filter(r => r.circular).length;
+  const wr = d.rutas.filter(r => r.fuente === 'wikiroutes').length;
+  document.getElementById('resumen').textContent =
+    `${d.rutas.length} rutas · ${ambos} ida y vuelta · ${circ} circulares` + (wr ? ` · ${wr} de Wikiroutes` : '');
+  pintarLista('');
+});
+
+function pintarLista(filtro) {
+  const cont = document.getElementById('lista');
+  cont.innerHTML = '';
+  const f = filtro.trim().toLowerCase();
+  for (const r of DATA.rutas) {
+    if (f && !r.ruta.toLowerCase().includes(f) && !r.operador.toLowerCase().includes(f)) continue;
+    const div = document.createElement('div');
+    div.className = 'ruta-item' + (seleccionada && seleccionada.ruta === r.ruta ? ' activa' : '');
+    div.tabIndex = 0;
+    const completa = r.sentidos['0'] && r.sentidos['1'];
+    const badge = completa ? ['iv', 'I+V'] : r.circular ? ['iv', 'circular'] : ['solo', 'solo ' + (r.sentidos['0'] ? 'ida' : 'vuelta')];
+    const srcBadge = r.fuente === 'wikiroutes' ? `<span class="badge wr" title="Datos de Wikiroutes${r.en_servicio === false ? ' · marcada fuera de servicio' : ''}">WR</span>` : '';
+    div.innerHTML = `<span class="placa">${r.ruta}</span>
+      <span class="ruta-op">${r.operador || '—'}</span>${srcBadge}
+      <span class="badge ${badge[0]}">${badge[1]}</span>`;
+    div.onclick = () => seleccionar(r);
+    div.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); seleccionar(r); } };
+    cont.appendChild(div);
+  }
+}
+
+document.getElementById('buscador').addEventListener('input', e => pintarLista(e.target.value));
+
+function seleccionar(r) {
+  seleccionada = r;
+  pintarLista(document.getElementById('buscador').value);
+  document.getElementById('panel').style.display = 'block';
+  document.getElementById('p-titulo').textContent = 'Ruta ' + r.ruta;
+  const extra = r.fuente === 'wikiroutes'
+    ? ' · fuente: Wikiroutes' + (r.en_servicio === false ? ' (marcada fuera de servicio)' : '')
+    : '';
+  document.getElementById('p-operador').textContent = (r.operador || '—') + extra;
+  dibujarRuta();
+  generarGeocerca();
+  const b = L.latLngBounds([]);
+  for (const s of Object.values(r.sentidos)) for (const p of s.stops) b.extend([p[0], p[1]]);
+  map.fitBounds(b.pad(0.08));
+}
+
+function dibujarRuta() {
+  capaRuta.clearLayers(); capaStops.clearLayers();
+  for (const [idx, s] of Object.entries(seleccionada.sentidos)) {
+    const latlngs = s.stops.map(p => [p[0], p[1]]);
+    L.polyline(latlngs, { color: COLORES[idx], weight: 3.5, opacity: 0.9 }).addTo(capaRuta)
+      .bindTooltip((idx === '0' ? 'IDA: ' : 'VUELTA: ') + s.desc, { sticky: true, className: 'stop-tip' });
+    for (let i = 0; i < s.stops.length; i++) {
+      const p = s.stops[i];
+      L.circleMarker([p[0], p[1]], {
+        radius: 3, color: COLORES[idx], weight: 1, fillColor: '#fff', fillOpacity: 1
+      }).addTo(capaStops).bindTooltip(`${i + 1}. ${p[2]}`, { className: 'stop-tip' });
+    }
+  }
+  capaStops.eachLayer(l => { if (!document.getElementById('chk-stops').checked) capaStops.removeLayer(l); });
+}
+
+function generarGeocerca() {
+  capaGeo.clearLayers();
+  geocercaActual = null;
+  if (!seleccionada) return;
+  const radioM = +document.getElementById('radio').value;
+  const tol = SIMPLIFICACIONES[+document.getElementById('simp').value];
+
+  const lineas = [];
+  for (const s of Object.values(seleccionada.sentidos)) {
+    if (s.stops.length >= 2) lineas.push(s.stops.map(p => [p[1], p[0]])); // GeoJSON usa [lng,lat]
+  }
+  if (!lineas.length) return;
+  let geom = turf.multiLineString(lineas);
+  let buf;
+  try {
+    buf = turf.buffer(geom, radioM / 1000, { units: 'kilometers', steps: 6 });
+  } catch (e) { console.error('buffer', e); return; }
+  if (tol > 0) {
+    try { buf = turf.simplify(buf, { tolerance: tol, highQuality: true }); } catch (e) {}
+  }
+  geocercaActual = buf;
+  geocercaActual.properties = { nombre: 'Geocerca ruta ' + seleccionada.ruta, radio_m: radioM };
+
+  L.geoJSON(buf, { style: { color: '#12a150', weight: 2, fillColor: '#12a150', fillOpacity: 0.18 } })
+    .addTo(capaGeo);
+
+  const areaKm2 = turf.area(buf) / 1e6;
+  const nv = contarVertices(buf);
+  const nombreSentido = k => seleccionada.circular ? 'circuito ida+vuelta' : (k === '0' ? 'ida' : 'vuelta');
+  const claves = Object.keys(seleccionada.sentidos);
+  document.getElementById('stats').innerHTML =
+    `<b>Geocerca ruta ${seleccionada.ruta}</b> (${claves.map(nombreSentido).join(' + ')})<br>` +
+    `Área: <b>${areaKm2.toFixed(2)} km²</b> · Vértices: <b>${nv}</b><br>` +
+    `Paraderos: ${Object.entries(seleccionada.sentidos).map(([k, s]) => nombreSentido(k) + ' ' + s.stops.length).join(' · ')}`;
+}
+
+function contarVertices(f) {
+  let n = 0;
+  const g = f.geometry;
+  const anillos = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
+  for (const poly of anillos) for (const ring of poly) n += ring.length;
+  return n;
+}
+
+document.getElementById('radio').addEventListener('input', e => {
+  document.getElementById('v-radio').textContent = e.target.value + ' m';
+  generarGeocerca();
+});
+document.getElementById('simp').addEventListener('input', e => {
+  document.getElementById('v-simp').textContent = NOMBRES_SIMP[+e.target.value];
+  generarGeocerca();
+});
+document.getElementById('chk-stops').addEventListener('change', dibujarRuta);
+
+// ---------- Exportación ----------
+function descargar(nombre, contenido, tipo) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([contenido], { type: tipo }));
+  a.download = nombre;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+document.getElementById('btn-geojson').onclick = () => {
+  if (!geocercaActual) return;
+  descargar(`geocerca_ruta_${seleccionada.ruta}.geojson`,
+    JSON.stringify(geocercaActual, null, 2), 'application/geo+json');
+};
+
+function aWKT(f) {
+  const g = f.geometry;
+  const ring = r => '(' + r.map(c => c[0].toFixed(6) + ' ' + c[1].toFixed(6)).join(', ') + ')';
+  const poly = p => '(' + p.map(ring).join(', ') + ')';
+  if (g.type === 'Polygon') return 'POLYGON ' + poly(g.coordinates);
+  return 'MULTIPOLYGON (' + g.coordinates.map(poly).join(', ') + ')';
+}
+
+document.getElementById('btn-wkt').onclick = async () => {
+  if (!geocercaActual) return;
+  const wkt = aWKT(geocercaActual);
+  try {
+    await navigator.clipboard.writeText(wkt);
+  } catch (e) {
+    descargar(`geocerca_ruta_${seleccionada.ruta}.wkt`, wkt, 'text/plain');
+    return;
+  }
+  const av = document.getElementById('aviso-copia');
+  av.style.display = 'block';
+  setTimeout(() => av.style.display = 'none', 1800);
+};
+
+function aKML(f) {
+  const g = f.geometry;
+  const coords = ring => ring.map(c => c[0] + ',' + c[1] + ',0').join(' ');
+  const unPoligono = p => `<Polygon><outerBoundaryIs><LinearRing><coordinates>${coords(p[0])}</coordinates></LinearRing></outerBoundaryIs>` +
+    p.slice(1).map(r => `<innerBoundaryIs><LinearRing><coordinates>${coords(r)}</coordinates></LinearRing></innerBoundaryIs>`).join('') +
+    `</Polygon>`;
+  const cuerpo = g.type === 'Polygon'
+    ? unPoligono(g.coordinates)
+    : `<MultiGeometry>${g.coordinates.map(unPoligono).join('')}</MultiGeometry>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+<Placemark><name>${f.properties.nombre}</name>
+<Style><PolyStyle><color>4d4aa316</color><outline>1</outline></PolyStyle><LineStyle><color>ff4aa316</color><width>2</width></LineStyle></Style>
+${cuerpo}</Placemark></Document></kml>`;
+}
+
+document.getElementById('btn-kml').onclick = () => {
+  if (!geocercaActual) return;
+  descargar(`geocerca_ruta_${seleccionada.ruta}.kml`, aKML(geocercaActual), 'application/vnd.google-earth.kml+xml');
+};
+</script>
+</body>
+</html>
