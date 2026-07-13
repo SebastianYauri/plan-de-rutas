@@ -78,6 +78,17 @@
   #buscador::placeholder { color: var(--texto-sec); }
   #buscador:focus { outline: 2px solid var(--senal); outline-offset: -1px; border-color: transparent; }
 
+  #btn-todas {
+    margin: 0 14px 8px; padding: 8px 12px;
+    font: 600 12.5px 'Barlow', sans-serif;
+    background: var(--tinta-2); color: var(--texto);
+    border: 1px solid var(--tinta-3); border-radius: var(--radio-ui);
+    cursor: pointer; transition: background .12s;
+  }
+  #btn-todas:hover { background: var(--tinta-3); }
+  #btn-todas:focus-visible { outline: 2px solid var(--senal); outline-offset: 1px; }
+  #btn-todas.activo { background: var(--senal); border-color: var(--senal); color: #10151d; }
+
   #lista { flex: 1; overflow-y: auto; padding: 2px 8px 10px; scrollbar-width: thin; scrollbar-color: var(--tinta-3) transparent; }
   #lista::-webkit-scrollbar { width: 8px; }
   #lista::-webkit-scrollbar-thumb { background: var(--tinta-3); border-radius: 4px; }
@@ -125,6 +136,34 @@
     font-size: 22px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase;
   }
   #panel .sub { font-size: 12px; color: var(--texto-sec); margin: 2px 0 10px; }
+
+  /* grupo de rutas */
+  #grupo-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 10px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 7px;
+    background: var(--tinta-3); border-radius: 6px; padding: 3px 8px;
+    font: 700 13px 'Barlow Condensed', sans-serif; letter-spacing: .6px;
+  }
+  .chip button {
+    background: none; border: 0; color: var(--texto-sec); cursor: pointer;
+    font-size: 13px; line-height: 1; padding: 0;
+  }
+  .chip button:hover { color: var(--texto); }
+
+  #similares h3 {
+    font-size: 10.5px; font-weight: 600; letter-spacing: .8px; text-transform: uppercase;
+    color: var(--texto-sec); margin: 10px 0 4px;
+  }
+  .sim-item { display: flex; align-items: center; gap: 9px; padding: 3px 0; font-size: 12px; }
+  .sim-item .placa { min-width: 54px; font-size: 14px; padding: 2px 6px; }
+  .sim-op { flex: 1; color: var(--texto-sec); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sim-pct { color: var(--senal); font-weight: 600; min-width: 36px; text-align: right; }
+  .sim-add {
+    background: var(--tinta); border: 1px solid var(--tinta-3); color: var(--texto);
+    border-radius: 6px; padding: 3px 9px; font: 600 11.5px 'Barlow', sans-serif; cursor: pointer;
+  }
+  .sim-add:hover { background: var(--senal); border-color: var(--senal); color: #10151d; }
+  .sim-vacio { font-size: 11.5px; color: var(--texto-sec); }
 
   .leyenda { display: flex; gap: 16px; font-size: 12px; color: var(--texto-sec); margin-bottom: 12px; }
   .leyenda span { display: flex; align-items: center; gap: 6px; }
@@ -201,10 +240,13 @@
     <svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
     <input id="buscador" placeholder="Buscar ruta u operador…" autocomplete="off">
   </div>
+  <button id="btn-todas">🗺 Mostrar todas las rutas</button>
   <div id="lista"></div>
   <div id="panel">
     <h2 id="p-titulo"></h2>
     <div class="sub" id="p-operador"></div>
+    <div id="grupo-chips"></div>
+    <div id="similares"></div>
     <div class="leyenda">
       <span class="ida"><i></i>Ida</span>
       <span class="vuelta"><i></i>Vuelta</span>
@@ -237,18 +279,21 @@ const SIMPLIFICACIONES = [0, 0.00005, 0.0001, 0.0002, 0.0004]; // grados de tole
 const NOMBRES_SIMP = ['ninguna', 'baja', 'media', 'alta', 'máxima'];
 
 let DATA = null;
-let seleccionada = null;      // objeto ruta
+let seleccionada = null;      // ruta principal (grupo[0])
+let grupo = [];               // rutas agrupadas para la geocerca conjunta
 let geocercaActual = null;    // Feature GeoJSON del polígono
 let capaRuta = L.layerGroup();
 let capaStops = L.layerGroup();
 let capaGeo = L.layerGroup();
+let capaTodas = L.layerGroup();
+let todasVisibles = false;
 
 const map = L.map('map', { preferCanvas: true }).setView([-12.05, -77.04], 11);
 L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
   maxZoom: 19,
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
 }).addTo(map);
-capaGeo.addTo(map); capaRuta.addTo(map); capaStops.addTo(map);
+capaTodas.addTo(map); capaGeo.addTo(map); capaRuta.addTo(map); capaStops.addTo(map);
 
 fetch('rutas.json').then(r => r.json()).then(d => {
   DATA = d;
@@ -267,7 +312,7 @@ function pintarLista(filtro) {
   for (const r of DATA.rutas) {
     if (f && !r.ruta.toLowerCase().includes(f) && !r.operador.toLowerCase().includes(f)) continue;
     const div = document.createElement('div');
-    div.className = 'ruta-item' + (seleccionada && seleccionada.ruta === r.ruta ? ' activa' : '');
+    div.className = 'ruta-item' + (grupo.some(g => g.ruta === r.ruta) ? ' activa' : '');
     div.tabIndex = 0;
     const completa = r.sentidos['0'] && r.sentidos['1'];
     const badge = completa ? ['iv', 'I+V'] : r.circular ? ['iv', 'circular'] : ['solo', 'solo ' + (r.sentidos['0'] ? 'ida' : 'vuelta')];
@@ -275,44 +320,180 @@ function pintarLista(filtro) {
     div.innerHTML = `<span class="placa">${r.ruta}</span>
       <span class="ruta-op">${r.operador || '—'}</span>${srcBadge}
       <span class="badge ${badge[0]}">${badge[1]}</span>`;
-    div.onclick = () => seleccionar(r);
-    div.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); seleccionar(r); } };
+    div.onclick = e => seleccionar(r, e.ctrlKey || e.metaKey);
+    div.title = 'Clic: seleccionar · Ctrl+clic: añadir al grupo';
+    div.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); seleccionar(r, e.ctrlKey || e.metaKey); } };
     cont.appendChild(div);
   }
 }
 
 document.getElementById('buscador').addEventListener('input', e => pintarLista(e.target.value));
 
-function seleccionar(r) {
-  seleccionada = r;
+// ---------- Todas las rutas ----------
+function colorRuta(cod) {
+  let h = 0;
+  for (const c of cod) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return `hsl(${h % 360}, 68%, 42%)`;
+}
+
+document.getElementById('btn-todas').addEventListener('click', () => {
+  todasVisibles = !todasVisibles;
+  const btn = document.getElementById('btn-todas');
+  btn.classList.toggle('activo', todasVisibles);
+  btn.textContent = todasVisibles ? '🗺 Ocultar todas las rutas' : '🗺 Mostrar todas las rutas';
+  capaTodas.clearLayers();
+  if (!todasVisibles) return;
+  for (const r of DATA.rutas) {
+    const color = colorRuta(r.ruta);
+    for (const s of Object.values(r.sentidos)) {
+      if (s.stops.length < 2) continue;
+      L.polyline(s.stops.map(p => [p[0], p[1]]), { color, weight: 1.6, opacity: 0.55 })
+        .addTo(capaTodas)
+        .bindTooltip(`${r.ruta} · ${r.operador || '—'}`, { sticky: true, className: 'stop-tip' })
+        .on('click', () => seleccionar(r));
+    }
+  }
+  map.setView([-12.05, -77.04], 11);
+});
+
+function seleccionar(r, agregar = false) {
+  if (agregar && grupo.length && !grupo.some(g => g.ruta === r.ruta)) grupo.push(r);
+  else if (!agregar || !grupo.length) grupo = [r];
+  seleccionada = grupo[0];
+  refrescarSeleccion();
+}
+
+function quitarDelGrupo(cod) {
+  grupo = grupo.filter(g => g.ruta !== cod);
+  if (!grupo.length) {
+    document.getElementById('panel').style.display = 'none';
+    capaRuta.clearLayers(); capaStops.clearLayers(); capaGeo.clearLayers();
+    seleccionada = null; geocercaActual = null;
+    pintarLista(document.getElementById('buscador').value);
+    return;
+  }
+  seleccionada = grupo[0];
+  refrescarSeleccion(false);
+}
+
+function refrescarSeleccion(ajustarVista = true) {
   pintarLista(document.getElementById('buscador').value);
   document.getElementById('panel').style.display = 'block';
-  document.getElementById('p-titulo').textContent = 'Ruta ' + r.ruta;
+  document.getElementById('p-titulo').textContent = grupo.length > 1
+    ? `Grupo · ${grupo.length} rutas`
+    : 'Ruta ' + seleccionada.ruta;
+  const r = seleccionada;
   const extra = r.fuente === 'wikiroutes'
     ? ' · fuente: Wikiroutes' + (r.en_servicio === false ? ' (marcada fuera de servicio)' : '')
     : '';
-  document.getElementById('p-operador').textContent = (r.operador || '—') + extra;
+  document.getElementById('p-operador').textContent = grupo.length > 1
+    ? 'Geocerca conjunta sobre todas las rutas del grupo'
+    : (r.operador || '—') + extra;
+  pintarGrupo();
+  pintarSimilares();
   dibujarRuta();
   generarGeocerca();
-  const b = L.latLngBounds([]);
-  for (const s of Object.values(r.sentidos)) for (const p of s.stops) b.extend([p[0], p[1]]);
-  map.fitBounds(b.pad(0.08));
+  if (ajustarVista) {
+    const b = L.latLngBounds([]);
+    for (const g of grupo) for (const s of Object.values(g.sentidos)) for (const p of s.stops) b.extend([p[0], p[1]]);
+    map.fitBounds(b.pad(0.08));
+  }
+}
+
+// ---------- Rutas similares (misma zona) ----------
+// Rejilla espacial de ~440 m: cada ruta se describe por las celdas que tocan sus paraderos.
+const CELDA = 0.004;
+function celdasRuta(r) {
+  if (r._celdas) return r._celdas;
+  const s = new Set();
+  for (const sen of Object.values(r.sentidos))
+    for (const p of sen.stops)
+      s.add(Math.round(p[0] / CELDA) + '|' + Math.round(p[1] / CELDA));
+  r._celdas = s;
+  return s;
+}
+function celdasExpandidas(r) {
+  if (r._celdasExp) return r._celdasExp;
+  const e = new Set();
+  for (const c of celdasRuta(r)) {
+    const [x, y] = c.split('|').map(Number);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) e.add((x + dx) + '|' + (y + dy));
+  }
+  r._celdasExp = e;
+  return e;
+}
+function cobertura(a, b) { // fracción de celdas de b cerca de a
+  const ea = celdasExpandidas(a);
+  let n = 0;
+  const cb = celdasRuta(b);
+  for (const c of cb) if (ea.has(c)) n++;
+  return cb.size ? n / cb.size : 0;
+}
+function similitud(a, b) {
+  return Math.min(cobertura(a, b), cobertura(b, a));
+}
+
+function pintarGrupo() {
+  const cont = document.getElementById('grupo-chips');
+  cont.innerHTML = '';
+  if (grupo.length < 2) return;
+  for (const g of grupo) {
+    const chip = document.createElement('span');
+    chip.className = 'chip';
+    chip.innerHTML = `${g.ruta} <button title="Quitar del grupo" aria-label="Quitar ${g.ruta}">✕</button>`;
+    chip.querySelector('button').onclick = () => quitarDelGrupo(g.ruta);
+    cont.appendChild(chip);
+  }
+}
+
+function pintarSimilares() {
+  const cont = document.getElementById('similares');
+  cont.innerHTML = '<h3>Rutas que cubren la misma zona</h3>';
+  const cands = DATA.rutas
+    .filter(x => !grupo.some(g => g.ruta === x.ruta))
+    .map(x => ({ r: x, s: Math.max(...grupo.map(g => similitud(g, x))) }))
+    .filter(o => o.s >= 0.45)
+    .sort((a, b) => b.s - a.s)
+    .slice(0, 8);
+  if (!cands.length) {
+    cont.innerHTML += '<div class="sim-vacio">Ninguna ruta coincide en ≥ 45 % de su recorrido. También puedes añadir con Ctrl+clic en la lista.</div>';
+    return;
+  }
+  for (const o of cands) {
+    const div = document.createElement('div');
+    div.className = 'sim-item';
+    div.innerHTML = `<span class="placa">${o.r.ruta}</span>
+      <span class="sim-op">${o.r.operador || '—'}</span>
+      <span class="sim-pct">${Math.round(o.s * 100)} %</span>
+      <button class="sim-add">+ Añadir</button>`;
+    div.querySelector('.sim-add').onclick = () => seleccionar(o.r, true);
+    cont.appendChild(div);
+  }
 }
 
 function dibujarRuta() {
   capaRuta.clearLayers(); capaStops.clearLayers();
-  for (const [idx, s] of Object.entries(seleccionada.sentidos)) {
-    const latlngs = s.stops.map(p => [p[0], p[1]]);
-    L.polyline(latlngs, { color: COLORES[idx], weight: 3.5, opacity: 0.9 }).addTo(capaRuta)
-      .bindTooltip((idx === '0' ? 'IDA: ' : 'VUELTA: ') + s.desc, { sticky: true, className: 'stop-tip' });
-    for (let i = 0; i < s.stops.length; i++) {
-      const p = s.stops[i];
-      L.circleMarker([p[0], p[1]], {
-        radius: 3, color: COLORES[idx], weight: 1, fillColor: '#fff', fillOpacity: 1
-      }).addTo(capaStops).bindTooltip(`${i + 1}. ${p[2]}`, { className: 'stop-tip' });
+  for (const g of grupo) {
+    const esPrincipal = g.ruta === seleccionada.ruta;
+    for (const [idx, s] of Object.entries(g.sentidos)) {
+      const latlngs = s.stops.map(p => [p[0], p[1]]);
+      const color = esPrincipal ? COLORES[idx] : colorRuta(g.ruta);
+      L.polyline(latlngs, { color, weight: esPrincipal ? 3.5 : 2.5, opacity: esPrincipal ? 0.9 : 0.75 })
+        .addTo(capaRuta)
+        .bindTooltip(`${g.ruta} · ` + (idx === '0' ? 'IDA: ' : 'VUELTA: ') + s.desc, { sticky: true, className: 'stop-tip' });
+      for (let i = 0; i < s.stops.length; i++) {
+        const p = s.stops[i];
+        L.circleMarker([p[0], p[1]], {
+          radius: esPrincipal ? 3 : 2.5, color, weight: 1, fillColor: '#fff', fillOpacity: 1
+        }).addTo(capaStops).bindTooltip(`${g.ruta} · ${i + 1}. ${p[2]}`, { className: 'stop-tip' });
+      }
     }
   }
   capaStops.eachLayer(l => { if (!document.getElementById('chk-stops').checked) capaStops.removeLayer(l); });
+}
+
+function etiquetaGrupo() {
+  return grupo.length > 1 ? 'grupo_' + grupo.map(g => g.ruta).join('-') : 'ruta_' + seleccionada.ruta;
 }
 
 function generarGeocerca() {
@@ -323,7 +504,7 @@ function generarGeocerca() {
   const tol = SIMPLIFICACIONES[+document.getElementById('simp').value];
 
   const lineas = [];
-  for (const s of Object.values(seleccionada.sentidos)) {
+  for (const g of grupo) for (const s of Object.values(g.sentidos)) {
     if (s.stops.length >= 2) lineas.push(s.stops.map(p => [p[1], p[0]])); // GeoJSON usa [lng,lat]
   }
   if (!lineas.length) return;
@@ -336,19 +517,30 @@ function generarGeocerca() {
     try { buf = turf.simplify(buf, { tolerance: tol, highQuality: true }); } catch (e) {}
   }
   geocercaActual = buf;
-  geocercaActual.properties = { nombre: 'Geocerca ruta ' + seleccionada.ruta, radio_m: radioM };
+  geocercaActual.properties = {
+    nombre: 'Geocerca ' + etiquetaGrupo().replace(/_/g, ' '),
+    rutas: grupo.map(g => g.ruta),
+    radio_m: radioM
+  };
 
   L.geoJSON(buf, { style: { color: '#12a150', weight: 2, fillColor: '#12a150', fillOpacity: 0.18 } })
     .addTo(capaGeo);
 
   const areaKm2 = turf.area(buf) / 1e6;
   const nv = contarVertices(buf);
-  const nombreSentido = k => seleccionada.circular ? 'circuito ida+vuelta' : (k === '0' ? 'ida' : 'vuelta');
-  const claves = Object.keys(seleccionada.sentidos);
-  document.getElementById('stats').innerHTML =
-    `<b>Geocerca ruta ${seleccionada.ruta}</b> (${claves.map(nombreSentido).join(' + ')})<br>` +
-    `Área: <b>${areaKm2.toFixed(2)} km²</b> · Vértices: <b>${nv}</b><br>` +
-    `Paraderos: ${Object.entries(seleccionada.sentidos).map(([k, s]) => nombreSentido(k) + ' ' + s.stops.length).join(' · ')}`;
+  if (grupo.length > 1) {
+    const nParaderos = grupo.reduce((n, g) => n + Object.values(g.sentidos).reduce((m, s) => m + s.stops.length, 0), 0);
+    document.getElementById('stats').innerHTML =
+      `<b>Geocerca conjunta · ${grupo.length} rutas</b> (${grupo.map(g => g.ruta).join(', ')})<br>` +
+      `Área: <b>${areaKm2.toFixed(2)} km²</b> · Vértices: <b>${nv}</b> · Paraderos: ${nParaderos}`;
+  } else {
+    const nombreSentido = k => seleccionada.circular ? 'circuito ida+vuelta' : (k === '0' ? 'ida' : 'vuelta');
+    const claves = Object.keys(seleccionada.sentidos);
+    document.getElementById('stats').innerHTML =
+      `<b>Geocerca ruta ${seleccionada.ruta}</b> (${claves.map(nombreSentido).join(' + ')})<br>` +
+      `Área: <b>${areaKm2.toFixed(2)} km²</b> · Vértices: <b>${nv}</b><br>` +
+      `Paraderos: ${Object.entries(seleccionada.sentidos).map(([k, s]) => nombreSentido(k) + ' ' + s.stops.length).join(' · ')}`;
+  }
 }
 
 function contarVertices(f) {
@@ -380,7 +572,7 @@ function descargar(nombre, contenido, tipo) {
 
 document.getElementById('btn-geojson').onclick = () => {
   if (!geocercaActual) return;
-  descargar(`geocerca_ruta_${seleccionada.ruta}.geojson`,
+  descargar(`geocerca_${etiquetaGrupo()}.geojson`,
     JSON.stringify(geocercaActual, null, 2), 'application/geo+json');
 };
 
@@ -398,7 +590,7 @@ document.getElementById('btn-wkt').onclick = async () => {
   try {
     await navigator.clipboard.writeText(wkt);
   } catch (e) {
-    descargar(`geocerca_ruta_${seleccionada.ruta}.wkt`, wkt, 'text/plain');
+    descargar(`geocerca_${etiquetaGrupo()}.wkt`, wkt, 'text/plain');
     return;
   }
   const av = document.getElementById('aviso-copia');
@@ -424,7 +616,7 @@ ${cuerpo}</Placemark></Document></kml>`;
 
 document.getElementById('btn-kml').onclick = () => {
   if (!geocercaActual) return;
-  descargar(`geocerca_ruta_${seleccionada.ruta}.kml`, aKML(geocercaActual), 'application/vnd.google-earth.kml+xml');
+  descargar(`geocerca_${etiquetaGrupo()}.kml`, aKML(geocercaActual), 'application/vnd.google-earth.kml+xml');
 };
 </script>
 </body>
